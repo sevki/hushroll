@@ -11,7 +11,7 @@ Do not use this code to protect real reports.
 ## What runs today
 
 - Statement.Digest binds a shared registry root and epoch, inbox, server nonce and sealed envelope digest using SHA-384. Every input has a fixed width.
-- NewPrekey, Seal and Open exercise one-time ML-KEM-768 share delivery with AES-256-GCM. The wire format is the 1088-byte encapsulation followed by the 12-byte random nonce, ciphertext and 16-byte tag. Each key is for one share. The caller must authenticate the key and allocate it exclusively to one sender.
+- NewPrekey, Seal and Open exercise one-time ML-KEM-768 share delivery. The AES-256-GCM key comes from HKDF-SHA-384 over the KEM secret, bound to the KEM ciphertext, the recipient public key and the caller context. The wire format is the 1088-byte encapsulation followed by the 12-byte random nonce, ciphertext and 16-byte tag. Each key is for one share. The caller must authenticate the key and allocate it exclusively to one sender.
 - Run `go test -race ./...` and `go vet ./...`. Run `sh scripts/test-wasm.sh` with Node 24 to exchange synthetic proofs between native Go and WASM.
 
 ## Admission protocol under design
