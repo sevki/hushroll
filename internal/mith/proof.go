@@ -28,9 +28,10 @@ type Context struct {
 	Statement hushroll.Statement
 }
 
-func (ctx Context) transcript() *sha3.SHAKE {
+func (ctx Context) transcript(salt [32]byte) *sha3.SHAKE {
 	h := sha3.NewSHAKE256()
 	h.Write([]byte(domain + "challenge\x00"))
+	h.Write(salt[:])
 	h.Write(ctx.Registry[:])
 	h.Write([]byte{byte(ctx.Depth), rounds})
 	d := ctx.Statement.Digest()
@@ -38,9 +39,10 @@ func (ctx Context) transcript() *sha3.SHAKE {
 	return h
 }
 
-func commit(round, party int, v view) (out Digest) {
+func commit(salt [32]byte, round, party int, v view) (out Digest) {
 	h := sha512.New384()
 	h.Write([]byte(domain + "view\x00"))
+	h.Write(salt[:])
 	h.Write([]byte{byte(round), byte(party)})
 	h.Write(v.seed[:])
 	h.Write(v.input)
@@ -77,14 +79,15 @@ func ProofSize(depth int) int {
 	if depth < 1 || depth > MaxDepth {
 		return 0
 	}
-	return rounds * (1 + 48 + 2*(32+36+48*depth) + gateCount(depth)*8)
+	return 32 + rounds*(1+48+2*(32+36+48*depth)+gateCount(depth)*8)
 }
 
-func simulate(seed [32]byte, w Witness) (*circuit, [3]Digest) {
+func simulate(salt, seed [32]byte, w Witness) (*circuit, [3]Digest) {
 	x := sha3.NewSHAKE256()
 	x.Write([]byte(domain + "simulation\x00"))
+	x.Write(salt[:])
 	x.Write(seed[:])
-	c := new(circuit)
+	c := &circuit{salt: salt}
 	for i := range c.views {
 		v := &c.views[i]
 		x.Read(v.seed[:])
@@ -118,14 +121,15 @@ func absorb(h *sha3.SHAKE, cs, outputs [3]Digest) {
 // still get independent seeds, so no round is answered under two challenges
 // with the same views. Repeating the same statement and witness with a
 // repeated RNG output yields an identical proof, which reveals nothing new.
-func (ctx Context) roundSeeds(w Witness) [rounds][32]byte {
+func (ctx Context) roundSeeds(w Witness) ([32]byte, [rounds][32]byte) {
 	var fresh [32]byte
 	rand.Read(fresh[:])
 	defer clear(fresh[:])
 	return ctx.seedsFrom(fresh, w)
 }
 
-func (ctx Context) seedsFrom(fresh [32]byte, w Witness) (seeds [rounds][32]byte) {
+// seedsFrom also derives the per-proof salt, which is published with the proof.
+func (ctx Context) seedsFrom(fresh [32]byte, w Witness) (salt [32]byte, seeds [rounds][32]byte) {
 	h := sha3.NewSHAKE256()
 	h.Write([]byte(domain + "seed\x00"))
 	h.Write(fresh[:])
@@ -138,10 +142,11 @@ func (ctx Context) seedsFrom(fresh [32]byte, w Witness) (seeds [rounds][32]byte)
 	for _, s := range w.Siblings {
 		h.Write(s[:])
 	}
+	h.Read(salt[:])
 	for r := range seeds {
 		h.Read(seeds[r][:])
 	}
-	return seeds
+	return salt, seeds
 }
 
 // Prove uses two passes so the prover need not retain three complete views
@@ -151,23 +156,24 @@ func Prove(ctx Context, w Witness) ([]byte, error) {
 	if err != nil || len(w.Siblings) != ctx.Depth || root != ctx.Statement.Root {
 		return nil, ErrInvalid
 	}
-	seeds := ctx.roundSeeds(w)
+	salt, seeds := ctx.roundSeeds(w)
 	defer clear(seeds[:])
 	var commits [rounds][3]Digest
-	h := ctx.transcript()
+	h := ctx.transcript(salt)
 	for r := range rounds {
-		c, outputs := simulate(seeds[r], w)
+		c, outputs := simulate(salt, seeds[r], w)
 		if combine(outputs[0], outputs[1], outputs[2]) != root {
 			return nil, ErrInvalid
 		}
 		for j, v := range c.views {
-			commits[r][j] = commit(r, j, v)
+			commits[r][j] = commit(salt, r, j, v)
 		}
 		absorb(h, commits[r], outputs)
 	}
 	proof := make([]byte, 0, ProofSize(ctx.Depth))
+	proof = append(proof, salt[:]...)
 	for r, e := range challenges(h) {
-		c, _ := simulate(seeds[r], w)
+		c, _ := simulate(salt, seeds[r], w)
 		proof = append(proof, e)
 		proof = append(proof, commits[r][(e+2)%3][:]...)
 		for _, i := range []byte{e, (e + 1) % 3} {
@@ -186,9 +192,11 @@ func Verify(ctx Context, proof []byte) error {
 	if size == 0 || len(proof) != size {
 		return ErrInvalid
 	}
-	h := ctx.transcript()
-	var got [rounds]byte
 	take := func(n int) []byte { b := proof[:n:n]; proof = proof[n:]; return b }
+	var salt [32]byte
+	copy(salt[:], take(32))
+	h := ctx.transcript(salt)
+	var got [rounds]byte
 	for r := range rounds {
 		e := int(take(1)[0])
 		if e > 2 {
@@ -198,7 +206,7 @@ func Verify(ctx Context, proof []byte) error {
 		var cs, outputs [3]Digest
 		hidden := (e + 2) % 3
 		copy(cs[hidden][:], take(48))
-		c := circuit{replay: true}
+		c := circuit{replay: true, salt: salt}
 		for j := range 2 {
 			copy(c.views[j].seed[:], take(32))
 			c.views[j].input = take(36 + 48*ctx.Depth)
@@ -210,7 +218,7 @@ func Verify(ctx Context, proof []byte) error {
 		}
 		for j := range 2 {
 			i := (e + j) % 3
-			cs[i] = commit(r, i, c.views[j])
+			cs[i] = commit(salt, r, i, c.views[j])
 			outputs[i] = pair[j]
 		}
 		outputs[hidden] = combine(ctx.Statement.Root, pair[0], pair[1])
