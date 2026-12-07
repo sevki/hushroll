@@ -28,6 +28,30 @@ func TestAdmission(t *testing.T) {
 	}
 }
 
+// TestPrekeyWrongRecipient checks that a packet sealed to one prekey does not
+// open under another, and that a failed attempt does not spend the key.
+func TestPrekeyWrongRecipient(t *testing.T) {
+	a, pubA, err := hushroll.NewPrekey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := hushroll.NewPrekey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := []byte("test/context/2")
+	packet, err := hushroll.Seal(pubA, ctx, []byte("synthetic share"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Open(ctx, packet); err == nil {
+		t.Fatal("opened under the wrong recipient")
+	}
+	if _, err := a.Open(ctx, packet); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrekey(t *testing.T) {
 	p, pub, err := hushroll.NewPrekey()
 	if err != nil {

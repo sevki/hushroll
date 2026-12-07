@@ -3,7 +3,10 @@ package hushroll
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/mlkem"
+	"crypto/sha512"
+	"encoding/binary"
 	"errors"
 	"sync"
 )
@@ -26,8 +29,24 @@ func NewPrekey() (Prekey, []byte, error) {
 	return Prekey{&receiver{key: k}}, k.EncapsulationKey().Bytes(), nil
 }
 
-func aead(secret []byte) (cipher.AEAD, error) {
-	block, err := aes.NewCipher(secret)
+const shareLabel = "hushroll/share/v2\x00"
+
+// aead derives the AES-256-GCM key from the ML-KEM secret with HKDF-SHA-384.
+// The info string binds the KEM ciphertext, a digest of the recipient's
+// public key and the length-prefixed context, so a key derived for one
+// recipient, packet or context is useless for any other.
+func aead(secret, kemCT, public, context []byte) (cipher.AEAD, error) {
+	pk := sha512.Sum384(public)
+	info := append([]byte(shareLabel), kemCT...)
+	info = append(info, pk[:]...)
+	info = binary.BigEndian.AppendUint64(info, uint64(len(context)))
+	info = append(info, context...)
+	key, err := hkdf.Key(sha512.New384, secret, nil, string(info), 32)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
@@ -46,11 +65,11 @@ func Seal(public, context, share []byte) ([]byte, error) {
 	}
 	secret, ct := k.Encapsulate()
 	defer clear(secret)
-	a, err := aead(secret)
+	a, err := aead(secret, ct, k.Bytes(), context)
 	if err != nil {
 		return nil, err
 	}
-	return a.Seal(ct, nil, share, append([]byte("hushroll/share/v1\x00"), context...)), nil
+	return a.Seal(ct, nil, share, append([]byte(shareLabel), context...)), nil
 }
 
 // ErrSpent indicates a zero or consumed receiver.
@@ -76,11 +95,11 @@ func (p Prekey) Open(context, packet []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer clear(secret)
-	a, err := aead(secret)
+	a, err := aead(secret, packet[:mlkem.CiphertextSize768], r.key.EncapsulationKey().Bytes(), context)
 	if err != nil {
 		return nil, err
 	}
-	share, err := a.Open(nil, nil, packet[mlkem.CiphertextSize768:], append([]byte("hushroll/share/v1\x00"), context...))
+	share, err := a.Open(nil, nil, packet[mlkem.CiphertextSize768:], append([]byte(shareLabel), context...))
 	if err != nil {
 		return nil, err
 	}
