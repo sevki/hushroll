@@ -110,7 +110,14 @@ func TestProof(t *testing.T) {
 			t.Fatal("accepted substituted context")
 		}
 	}
-	for _, i := range []int{0, 31, 33, 81, len(p) - 1} {
+	// Layout: 32-byte salt, then per round a challenge byte, the hidden
+	// commitment, two (seed, input share) pairs and the gate transcript.
+	input := 36 + 48*ctx.Depth
+	rec := 32
+	seed0 := rec + 1 + 48
+	field := []int{0, 31, rec, rec + 1, seed0, seed0 + 32, seed0 + 32 + input,
+		seed0 + 64 + input, seed0 + 64 + 2*input - 1, seed0 + 2*(32+input), len(p) - 1}
+	for _, i := range field {
 		p[i] ^= 1
 		if Verify(ctx, p) == nil {
 			t.Fatalf("accepted mutation at %d", i)
@@ -276,13 +283,42 @@ func TestExchange(t *testing.T) {
 	}
 }
 
-func FuzzVerify(f *testing.F) {
+// FuzzVerifyLength covers the cheap length and depth checks.
+func FuzzVerifyLength(f *testing.F) {
 	f.Add(2, []byte{})
 	f.Add(-1, []byte{1, 2, 3})
 	f.Fuzz(func(t *testing.T, depth int, proof []byte) {
 		err := Verify(Context{Depth: depth}, proof)
 		if (ProofSize(depth) == 0 || len(proof) != ProofSize(depth)) && err == nil {
 			t.Fatal("accepted malformed input")
+		}
+	})
+}
+
+// FuzzVerify flips bits in an honest proof so the parser and the replay logic
+// run. Every byte of a proof is bound by the challenge transcript, so any
+// single-byte change must be rejected.
+func FuzzVerify(f *testing.F) {
+	if testing.Short() {
+		f.Skip("proving is slow under -short and WASM")
+	}
+	ctx, w := fixture(f)
+	proof, err := Prove(ctx, w)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(uint(0), byte(1))
+	f.Add(uint(32), byte(0x80))
+	f.Add(uint(len(proof)-1), byte(0xff))
+	f.Fuzz(func(t *testing.T, off uint, mask byte) {
+		if mask == 0 {
+			return
+		}
+		i := int(off % uint(len(proof)))
+		proof[i] ^= mask
+		defer func() { proof[i] ^= mask }()
+		if Verify(ctx, proof) == nil {
+			t.Fatalf("accepted mutation at %d (mask %#x)", i, mask)
 		}
 	})
 }
