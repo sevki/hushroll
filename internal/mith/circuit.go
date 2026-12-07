@@ -23,6 +23,19 @@ type circuit struct {
 	invalid bool
 }
 
+// wipe zeroes the buffers that hold witness shares. Go may still have copied
+// them (stack growth, runtime moves), so this narrows exposure only.
+func (c *circuit) wipe() {
+	for i := range c.views {
+		clear(c.views[i].seed[:])
+		clear(c.views[i].input)
+		clear(c.views[i].gates)
+	}
+	for i := range c.tapes {
+		clear(c.tapes[i])
+	}
+}
+
 func gateCount(d int) int {
 	// SHA-384 message schedule, rounds, six output additions, then swaps.
 	return (d+1)*(64*3+80*9+6) + 6*d
