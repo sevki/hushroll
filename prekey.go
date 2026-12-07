@@ -55,6 +55,13 @@ func aead(secret, kemCT, public, context []byte) (cipher.AEAD, error) {
 
 // Seal encrypts a single share to an independently authenticated public prekey.
 // Context must bind the intended recipient, role and report identifier.
+//
+// The packet length is len(share) plus a fixed overhead, so it reveals the
+// share length. Callers whose shares vary in size or whose size carries
+// meaning must pad them to a fixed width before sealing.
+//
+// Anyone who holds the public key can seal a valid packet to it, and a valid
+// packet spends the key. Seal never checks admission; the caller must.
 func Seal(public, context, share []byte) ([]byte, error) {
 	if len(context) == 0 {
 		return nil, errors.New("hushroll: empty context")
@@ -77,6 +84,11 @@ var ErrSpent = errors.New("hushroll: missing or spent prekey")
 
 // Open consumes the receiver only after successful authentication.
 // Releasing a Go reference cannot guarantee physical key erasure.
+//
+// Failed attempts do not consume the receiver, and each one costs an ML-KEM
+// decapsulation while holding the receiver lock. Open does not rate-limit.
+// Callers must verify admission and bound attempts per prekey before calling
+// it, or an unauthenticated sender can burn CPU and contend on the lock.
 func (p Prekey) Open(context, packet []byte) ([]byte, error) {
 	if p.state == nil {
 		return nil, ErrSpent
