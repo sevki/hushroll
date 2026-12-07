@@ -163,11 +163,13 @@ func Prove(ctx Context, w Witness) ([]byte, error) {
 	for r := range rounds {
 		c, outputs := simulate(salt, seeds[r], w)
 		if combine(outputs[0], outputs[1], outputs[2]) != root {
+			c.wipe()
 			return nil, ErrInvalid
 		}
 		for j, v := range c.views {
 			commits[r][j] = commit(salt, r, j, v)
 		}
+		c.wipe()
 		absorb(h, commits[r], outputs)
 	}
 	proof := make([]byte, 0, ProofSize(ctx.Depth))
@@ -181,6 +183,7 @@ func Prove(ctx Context, w Witness) ([]byte, error) {
 			proof = append(proof, c.views[i].input...)
 		}
 		proof = append(proof, c.views[(e+1)%3].gates...)
+		c.wipe()
 	}
 	return proof, nil
 }

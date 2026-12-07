@@ -167,6 +167,22 @@ func TestSeedsBindStatement(t *testing.T) {
 	}
 }
 
+func TestWipe(t *testing.T) {
+	_, w := fixture(t)
+	var salt, seed [32]byte
+	c, _ := simulate(salt, seed, w)
+	nonzero := func(b []byte) bool { return !bytes.Equal(b, make([]byte, len(b))) }
+	if !nonzero(c.views[0].input) || !nonzero(c.views[2].gates) || !nonzero(c.tapes[0]) {
+		t.Fatal("expected live data before wipe")
+	}
+	c.wipe()
+	for i, v := range c.views {
+		if nonzero(v.seed[:]) || nonzero(v.input) || nonzero(v.gates) || nonzero(c.tapes[i]) {
+			t.Fatalf("view %d not wiped", i)
+		}
+	}
+}
+
 func TestBadWitness(t *testing.T) {
 	for _, mutate := range []func(*Witness){
 		func(w *Witness) { w.Secret[0]++ }, func(w *Witness) { w.Index = 0 },
