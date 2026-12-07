@@ -60,12 +60,14 @@ func TestCircuit(t *testing.T) {
 			w := Witness{secrets[i], uint32(i), path}
 			var seed [32]byte
 			rand.Read(seed[:])
-			c, y := simulate(seed, w)
+			var salt [32]byte
+			rand.Read(salt[:])
+			c, y := simulate(salt, seed, w)
 			if combine(y[0], y[1], y[2]) != root {
 				t.Fatalf("depth %d index %d", depth, i)
 			}
 			for j := range 3 {
-				r := circuit{replay: true}
+				r := circuit{replay: true, salt: salt}
 				r.views[0], r.views[1] = c.views[j], c.views[(j+1)%3]
 				out := r.run(depth)
 				if out[0] != y[j] || out[1] != y[(j+1)%3] || !bytes.Equal(r.views[0].gates, c.views[j].gates) {
@@ -108,7 +110,7 @@ func TestProof(t *testing.T) {
 			t.Fatal("accepted substituted context")
 		}
 	}
-	for _, i := range []int{1, 49, 81, len(p) - 1} {
+	for _, i := range []int{0, 31, 33, 81, len(p) - 1} {
 		p[i] ^= 1
 		if Verify(ctx, p) == nil {
 			t.Fatalf("accepted mutation at %d", i)
@@ -120,7 +122,7 @@ func TestProof(t *testing.T) {
 			t.Fatal("accepted wrong length")
 		}
 	}
-	p[0] = 3
+	p[32] = 3 // first round's challenge byte follows the 32-byte salt
 	if Verify(ctx, p) == nil {
 		t.Fatal("accepted invalid challenge")
 	}
@@ -131,8 +133,8 @@ func TestProof(t *testing.T) {
 func TestSeedsBindStatement(t *testing.T) {
 	ctx, w := fixture(t)
 	var fresh [32]byte
-	base := ctx.seedsFrom(fresh, w)
-	if base != ctx.seedsFrom(fresh, w) {
+	baseSalt, base := ctx.seedsFrom(fresh, w)
+	if s2, b2 := ctx.seedsFrom(fresh, w); baseSalt != s2 || base != b2 {
 		t.Fatal("seed derivation is not deterministic")
 	}
 	mutations := []func(*Context, *Witness){
@@ -146,7 +148,10 @@ func TestSeedsBindStatement(t *testing.T) {
 		c, w2 := ctx, w
 		w2.Siblings = append([]Digest(nil), w.Siblings...)
 		m(&c, &w2)
-		got := c.seedsFrom(fresh, w2)
+		salt, got := c.seedsFrom(fresh, w2)
+		if salt == baseSalt {
+			t.Fatalf("mutation %d: salt repeated", i)
+		}
 		for r := range got {
 			if got[r] == base[r] {
 				t.Fatalf("mutation %d: round %d seed repeated", i, r)

@@ -16,6 +16,7 @@ type view struct {
 
 type circuit struct {
 	views   [3]view
+	salt    [32]byte
 	tapes   [3][]byte
 	replay  bool
 	pos     int
@@ -38,6 +39,7 @@ func (c *circuit) init(depth int) {
 		}
 		x := sha3.NewSHAKE256()
 		x.Write([]byte(domain + "tape\x00"))
+		x.Write(c.salt[:])
 		x.Write(c.views[i].seed[:])
 		c.tapes[i] = make([]byte, size)
 		x.Read(c.tapes[i])

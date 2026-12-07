@@ -35,6 +35,10 @@ statement digest and all ordered commitments and output shares. Bytes below
 255 select cyclic openings modulo three. The verifier reconstructs one view
 from its neighbour and checks the resulting challenges.
 
+The proof starts with a 32-byte salt derived with the round seeds. The salt is
+mixed into every tape expansion, view commitment and the challenge transcript,
+so no commitment or tape is reusable across proofs.
+
 Each round transmits a challenge byte, one hidden commitment, two tape seeds,
 two input shares and one packed gate transcript. The trusted depth determines
 the exact size. Call ProofSize before buffering a request. This construction
@@ -43,10 +47,10 @@ privacy and soundness. Passing tests does not establish any of those properties.
 
 | Tree depth | Slots | Proof bytes |
 | ---: | ---: | ---: |
-| 2 | 4 | 4,928,595 |
-| 8 | 256 | 14,767,827 |
-| 16 | 65,536 | 27,886,803 |
-| 20 | 1,048,576 | 34,446,291 |
+| 2 | 4 | 4,928,627 |
+| 8 | 256 | 14,767,859 |
+| 16 | 65,536 | 27,886,835 |
+| 20 | 1,048,576 | 34,446,323 |
 
 The depth-16 proof alone exceeds 26 MiB. Establish a transport limit before
 considering integration. Benchmark allocations measure cumulative bytes,
