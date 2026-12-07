@@ -42,6 +42,27 @@ func TestVector(t *testing.T) {
 	}
 }
 
+func TestWitnessRoot(t *testing.T) {
+	for depth := 1; depth <= 5; depth++ {
+		leaves := make([]Digest, 1<<depth)
+		secrets := make([]Secret, len(leaves))
+		for i := range leaves {
+			rand.Read(secrets[i][:])
+			leaves[i] = Leaf(secrets[i])
+		}
+		for i := range leaves {
+			want, path, err := Path(leaves, i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := Witness{secrets[i], uint32(i), path}.Root()
+			if err != nil || got != want {
+				t.Fatalf("depth %d index %d: root mismatch", depth, i)
+			}
+		}
+	}
+}
+
 func TestCircuit(t *testing.T) {
 	for depth := 1; depth <= 4; depth++ {
 		leaves := make([]Digest, 1<<depth)

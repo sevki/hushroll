@@ -64,11 +64,16 @@ func (w Witness) Root() (Digest, error) {
 	}
 	x := Leaf(w.Secret)
 	for i, s := range w.Siblings {
-		if w.Index>>i&1 == 0 {
-			x = parent(x, s)
-		} else {
-			x = parent(s, x)
+		// Select child order with a mask instead of a branch on the secret
+		// index bit. mask is 0xff when x is the right child. The compiler
+		// gives no constant-time guarantee, but no branch depends on the bit.
+		mask := -byte(w.Index >> i & 1)
+		var l, r Digest
+		for j := range x {
+			l[j] = x[j]&^mask | s[j]&mask
+			r[j] = s[j]&^mask | x[j]&mask
 		}
+		x = parent(l, r)
 	}
 	return x, nil
 }
