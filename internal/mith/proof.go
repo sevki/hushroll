@@ -112,6 +112,38 @@ func absorb(h *sha3.SHAKE, cs, outputs [3]Digest) {
 	}
 }
 
+// roundSeeds derives every repetition seed from fresh randomness, the witness
+// and the statement. If the system RNG ever repeats (a restored VM or WASM
+// snapshot, a faulty browser source), two proofs for different statements
+// still get independent seeds, so no round is answered under two challenges
+// with the same views. Repeating the same statement and witness with a
+// repeated RNG output yields an identical proof, which reveals nothing new.
+func (ctx Context) roundSeeds(w Witness) [rounds][32]byte {
+	var fresh [32]byte
+	rand.Read(fresh[:])
+	defer clear(fresh[:])
+	return ctx.seedsFrom(fresh, w)
+}
+
+func (ctx Context) seedsFrom(fresh [32]byte, w Witness) (seeds [rounds][32]byte) {
+	h := sha3.NewSHAKE256()
+	h.Write([]byte(domain + "seed\x00"))
+	h.Write(fresh[:])
+	h.Write(ctx.Registry[:])
+	h.Write([]byte{byte(ctx.Depth)})
+	d := ctx.Statement.Digest()
+	h.Write(d[:])
+	h.Write(w.Secret[:])
+	h.Write(binary.BigEndian.AppendUint32(nil, w.Index))
+	for _, s := range w.Siblings {
+		h.Write(s[:])
+	}
+	for r := range seeds {
+		h.Read(seeds[r][:])
+	}
+	return seeds
+}
+
 // Prove uses two passes so the prover need not retain three complete views
 // for every repetition. Round seeds must never be exposed or reused.
 func Prove(ctx Context, w Witness) ([]byte, error) {
@@ -119,12 +151,11 @@ func Prove(ctx Context, w Witness) ([]byte, error) {
 	if err != nil || len(w.Siblings) != ctx.Depth || root != ctx.Statement.Root {
 		return nil, ErrInvalid
 	}
-	var seeds [rounds][32]byte
+	seeds := ctx.roundSeeds(w)
 	defer clear(seeds[:])
 	var commits [rounds][3]Digest
 	h := ctx.transcript()
 	for r := range rounds {
-		rand.Read(seeds[r][:])
 		c, outputs := simulate(seeds[r], w)
 		if combine(outputs[0], outputs[1], outputs[2]) != root {
 			return nil, ErrInvalid

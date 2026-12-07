@@ -126,6 +126,42 @@ func TestProof(t *testing.T) {
 	}
 }
 
+// TestSeedsBindStatement models a repeated system RNG: with identical fresh
+// bytes, different statements must not share any round seed.
+func TestSeedsBindStatement(t *testing.T) {
+	ctx, w := fixture(t)
+	var fresh [32]byte
+	base := ctx.seedsFrom(fresh, w)
+	if base != ctx.seedsFrom(fresh, w) {
+		t.Fatal("seed derivation is not deterministic")
+	}
+	mutations := []func(*Context, *Witness){
+		func(c *Context, _ *Witness) { c.Statement.Nonce[0]++ },
+		func(c *Context, _ *Witness) { c.Statement.Envelope[0]++ },
+		func(c *Context, _ *Witness) { c.Statement.Epoch++ },
+		func(c *Context, _ *Witness) { c.Registry[0]++ },
+		func(_ *Context, w *Witness) { w.Secret[0]++ },
+	}
+	for i, m := range mutations {
+		c, w2 := ctx, w
+		w2.Siblings = append([]Digest(nil), w.Siblings...)
+		m(&c, &w2)
+		got := c.seedsFrom(fresh, w2)
+		for r := range got {
+			if got[r] == base[r] {
+				t.Fatalf("mutation %d: round %d seed repeated", i, r)
+			}
+		}
+	}
+	seen := map[[32]byte]bool{}
+	for _, s := range base {
+		if seen[s] {
+			t.Fatal("repeated round seed")
+		}
+		seen[s] = true
+	}
+}
+
 func TestBadWitness(t *testing.T) {
 	for _, mutate := range []func(*Witness){
 		func(w *Witness) { w.Secret[0]++ }, func(w *Witness) { w.Index = 0 },
