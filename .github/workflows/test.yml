@@ -13,4 +13,7 @@ jobs:
           cache: false
       - run: go vet ./...
       - run: go test -race ./...
-      - run: GOOS=js GOARCH=wasm go test -c -o /tmp/hushroll.test.wasm .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sh scripts/test-wasm.sh

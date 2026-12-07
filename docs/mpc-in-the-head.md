@@ -12,6 +12,53 @@ The current [Verify](../hushroll.go) returns ErrUnavailable. Keep that behaviour
 throughout the experiment. No proof suite or post-quantum security level has
 been approved.
 
+## Implementation baseline
+
+[internal/mith](../internal/mith) contains an experimental ZKBoo-style
+implementation. It uses only the Go standard library. It has no stable proof
+format, security review, registry service or replay database. Use synthetic
+inputs only. No caller can select a lower repetition count in a proof.
+
+The [circuit](../internal/mith/circuit.go) computes three XOR shares of the
+root. The verifier enforces equality to the public root by reconstructing
+the missing output share from that root and the two opened outputs. The
+challenge binds all three output shares. This moves the final public equality
+check outside the circuit described below.
+
+The [prover](../internal/mith/proof.go) uses 219 repetitions for measurement.
+Each gets a fresh 32-byte seed, expanded with SHAKE256 into three tape seeds
+and two input masks. A second pass reproduces the same simulations to
+serialise only the challenged openings. Each SHA-384 commitment binds the
+round, party, tape seed, input share and packed nonlinear gate outputs.
+SHAKE256 absorbs a versioned domain, registry ID, depth, repetition count,
+statement digest and all ordered commitments and output shares. Bytes below
+255 select cyclic openings modulo three. The verifier reconstructs one view
+from its neighbour and checks the resulting challenges.
+
+Each round transmits a challenge byte, one hidden commitment, two tape seeds,
+two input shares and one packed gate transcript. The trusted depth determines
+the exact size. Call ProofSize before buffering a request. This construction
+requires review of its view compression, commitments, transcript, witness
+privacy and soundness. Passing tests does not establish any of those properties.
+
+| Tree depth | Slots | Proof bytes |
+| ---: | ---: | ---: |
+| 2 | 4 | 4,928,595 |
+| 8 | 256 | 14,767,827 |
+| 16 | 65,536 | 27,886,803 |
+| 20 | 1,048,576 | 34,446,291 |
+
+The depth-16 proof alone exceeds 26 MiB. Establish a transport limit before
+considering integration. Benchmark allocations measure cumulative bytes,
+not peak resident memory. WASM tests run under Node and leave real browser
+worker memory and latency unmeasured.
+
+```sh
+go test -race ./...
+go test -run '^$' -bench Membership -benchmem -benchtime=1x ./internal/mith
+sh scripts/test-wasm.sh
+```
+
 ## What a successful proof would mean
 
 A prover knows a 32-byte secret and a private path from its commitment to the

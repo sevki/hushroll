@@ -1,0 +1,186 @@
+package mith
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha3"
+	"crypto/sha512"
+	"encoding/binary"
+
+	"sevki.org/hushroll"
+)
+
+// This is a classical ZKBoo-style measurement baseline, not a claimed
+// post-quantum parameter set. No wire input can reduce the round count.
+const rounds = 219
+const domain = "hushroll/mith/experimental-1\x00"
+
+type Context struct {
+	Registry  [32]byte
+	Depth     int
+	Statement hushroll.Statement
+}
+
+func (ctx Context) transcript() *sha3.SHAKE {
+	h := sha3.NewSHAKE256()
+	h.Write([]byte(domain + "challenge\x00"))
+	h.Write(ctx.Registry[:])
+	h.Write([]byte{byte(ctx.Depth), rounds})
+	d := ctx.Statement.Digest()
+	h.Write(d[:])
+	return h
+}
+
+func commit(round, party int, v view) (out Digest) {
+	h := sha512.New384()
+	h.Write([]byte(domain + "view\x00"))
+	h.Write([]byte{byte(round), byte(party)})
+	h.Write(v.seed[:])
+	h.Write(v.input)
+	h.Write(v.gates)
+	h.Sum(out[:0])
+	return out
+}
+
+func challenges(h *sha3.SHAKE) (out [rounds]byte) {
+	var b [1]byte
+	for i := range out {
+		for {
+			h.Read(b[:])
+			if b[0] < 255 {
+				out[i] = b[0] % 3
+				break
+			}
+		}
+	}
+	return out
+}
+
+func combine(a, b, c Digest) Digest {
+	for i := range a {
+		a[i] ^= b[i] ^ c[i]
+	}
+	return a
+}
+
+// Each record opens two adjacent inputs and tapes, includes the successor's
+// nonlinear gate outputs and commits to the unopened party. The first view
+// is reconstructed. Fields have fixed widths determined by the trusted depth.
+func ProofSize(depth int) int {
+	if depth < 1 || depth > MaxDepth {
+		return 0
+	}
+	return rounds * (1 + 48 + 2*(32+36+48*depth) + gateCount(depth)*8)
+}
+
+func simulate(seed [32]byte, w Witness) (*circuit, [3]Digest) {
+	x := sha3.NewSHAKE256()
+	x.Write([]byte(domain + "simulation\x00"))
+	x.Write(seed[:])
+	c := new(circuit)
+	for i := range c.views {
+		v := &c.views[i]
+		x.Read(v.seed[:])
+		v.input = make([]byte, 36+48*len(w.Siblings))
+		if i != 2 {
+			x.Read(v.input)
+			continue
+		}
+		copy(v.input, w.Secret[:])
+		binary.BigEndian.PutUint32(v.input[32:], w.Index)
+		for j, s := range w.Siblings {
+			copy(v.input[36+j*48:], s[:])
+		}
+		for j := range v.input {
+			v.input[j] ^= c.views[0].input[j] ^ c.views[1].input[j]
+		}
+	}
+	return c, c.run(len(w.Siblings))
+}
+
+func absorb(h *sha3.SHAKE, cs, outputs [3]Digest) {
+	for i := range 3 {
+		h.Write(cs[i][:])
+		h.Write(outputs[i][:])
+	}
+}
+
+// Prove uses two passes so the prover need not retain three complete views
+// for every repetition. Round seeds must never be exposed or reused.
+func Prove(ctx Context, w Witness) ([]byte, error) {
+	root, err := w.Root()
+	if err != nil || len(w.Siblings) != ctx.Depth || root != ctx.Statement.Root {
+		return nil, ErrInvalid
+	}
+	var seeds [rounds][32]byte
+	defer clear(seeds[:])
+	var commits [rounds][3]Digest
+	h := ctx.transcript()
+	for r := range rounds {
+		rand.Read(seeds[r][:])
+		c, outputs := simulate(seeds[r], w)
+		if combine(outputs[0], outputs[1], outputs[2]) != root {
+			return nil, ErrInvalid
+		}
+		for j, v := range c.views {
+			commits[r][j] = commit(r, j, v)
+		}
+		absorb(h, commits[r], outputs)
+	}
+	proof := make([]byte, 0, ProofSize(ctx.Depth))
+	for r, e := range challenges(h) {
+		c, _ := simulate(seeds[r], w)
+		proof = append(proof, e)
+		proof = append(proof, commits[r][(e+2)%3][:]...)
+		for _, i := range []byte{e, (e + 1) % 3} {
+			proof = append(proof, c.views[i].seed[:]...)
+			proof = append(proof, c.views[i].input...)
+		}
+		proof = append(proof, c.views[(e+1)%3].gates...)
+	}
+	return proof, nil
+}
+
+// Verify checks the experimental transcript only. The caller selects the
+// registry, epoch, current root and depth, and reconstructs the statement.
+func Verify(ctx Context, proof []byte) error {
+	size := ProofSize(ctx.Depth)
+	if size == 0 || len(proof) != size {
+		return ErrInvalid
+	}
+	h := ctx.transcript()
+	var got [rounds]byte
+	take := func(n int) []byte { b := proof[:n:n]; proof = proof[n:]; return b }
+	for r := range rounds {
+		e := int(take(1)[0])
+		if e > 2 {
+			return ErrInvalid
+		}
+		got[r] = byte(e)
+		var cs, outputs [3]Digest
+		hidden := (e + 2) % 3
+		copy(cs[hidden][:], take(48))
+		c := circuit{replay: true}
+		for j := range 2 {
+			copy(c.views[j].seed[:], take(32))
+			c.views[j].input = take(36 + 48*ctx.Depth)
+		}
+		c.views[1].gates = take(8 * gateCount(ctx.Depth))
+		pair := c.run(ctx.Depth)
+		if c.invalid {
+			return ErrInvalid
+		}
+		for j := range 2 {
+			i := (e + j) % 3
+			cs[i] = commit(r, i, c.views[j])
+			outputs[i] = pair[j]
+		}
+		outputs[hidden] = combine(ctx.Statement.Root, pair[0], pair[1])
+		absorb(h, cs, outputs)
+	}
+	want := challenges(h)
+	if !bytes.Equal(got[:], want[:]) {
+		return ErrInvalid
+	}
+	return nil
+}

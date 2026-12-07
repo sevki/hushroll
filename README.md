@@ -4,14 +4,15 @@ A Go research project for anonymous group membership.
 The module and import path are `sevki.org/hushroll`. Use Go 1.26 or later.
 
 **Experimental. Admission is disabled.** Verify returns ErrUnavailable for every input.
-No zero-knowledge proof system is implemented. No classical fallback is permitted.
+The [internal MPC-in-the-head experiment](docs/mpc-in-the-head.md) has no
+independent security review or established post-quantum parameters.
 Do not use this code to protect real reports.
 
 ## What runs today
 
 - Statement.Digest binds a shared registry root and epoch, inbox, server nonce and sealed envelope digest using SHA-384. Every input has a fixed width.
 - NewPrekey, Seal and Open exercise one-time ML-KEM-768 share delivery with AES-256-GCM. The wire format is the 1088-byte encapsulation followed by the 12-byte random nonce, ciphertext and 16-byte tag. Each key is for one share. The caller must authenticate the key and allocate it exclusively to one sender.
-- Run `go test -race ./...` and `go vet ./...`. CI also compiles the test binary for browser WASM.
+- Run `go test -race ./...` and `go vet ./...`. Run `sh scripts/test-wasm.sh` with Node 24 to exchange synthetic proofs between native Go and WASM.
 
 ## Admission protocol under design
 
