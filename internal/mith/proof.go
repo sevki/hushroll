@@ -12,6 +12,13 @@ import (
 
 // This is a classical ZKBoo-style measurement baseline, not a claimed
 // post-quantum parameter set. No wire input can reduce the round count.
+//
+// Soundness: a cheating prover survives each repetition with probability at
+// most 2/3, so 219 repetitions give (2/3)^219 ~ 2^-128 against a classical
+// adversary that grinds the Fiat-Shamir challenges. A quantum search over the
+// transcript is expected to roughly halve that exponent (about 2^-64), and the
+// concrete quantum loss of this transform has not been analysed. Do not treat
+// either figure as a security level for deployment.
 const rounds = 219
 const domain = "hushroll/mith/experimental-1\x00"
 
